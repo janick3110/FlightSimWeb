@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SkyForge Flugsimulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=B612+Mono:wght@400;700&display=swap">
+<style>
+/* Cockpit-Nachtbeleuchtung: tiefes Blaugrau, Bernstein als einziger Akzent, Anzeigen-Grün/Cyan nur für Status */
+:root {
+  --bg: #0b0e12;
+  --surface: #131820;
+  --surface-2: #1a212b;
+  --line: #2a333f;
+  --fg: #e7ebef;
+  --muted: #8c97a4;
+  --accent: #f3a712;
+  --ok: #3fe07a;
+  --info: #35d7ff;
+  --warn: #ff5a4a;
+  --font-ui: "B612", "Segoe UI", system-ui, sans-serif;
+  --font-num: "B612 Mono", "Consolas", ui-monospace, monospace;
+  --panel-h: 220px;
+  color-scheme: dark;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px; }
+canvas#gl { position: fixed; left: 0; top: 0; display: block; touch-action: none; cursor: grab; }
+canvas#gl:active { cursor: grabbing; }
+canvas#hud { position: fixed; left: 0; top: 0; pointer-events: none; }
+canvas#panel { position: fixed; left: 0; bottom: 0; display: block; }
+.hidden { display: none !important; }
+
+/* Autopilot-Bedienteil (FCU) */
+#mcp {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+  display: flex; gap: 6px; align-items: stretch; padding: 6px 8px; max-width: calc(100vw - 32px); flex-wrap: wrap; justify-content: center;
+  background: linear-gradient(#3a3f46, #2b2f35); border: 1px solid #111; border-radius: 6px; box-shadow: 0 4px 18px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.fcu-cell { display: grid; grid-template-columns: auto auto auto; grid-template-rows: auto auto; align-items: center; column-gap: 4px; background: #202328; border-radius: 4px; padding: 3px 5px; }
+.fcu-label { grid-column: 1 / 4; font-size: 10px; letter-spacing: .12em; color: #c9ced4; text-align: center; }
+.fcu-val { font-family: var(--font-num); font-size: 17px; color: var(--accent); background: #050505; padding: 1px 6px; border-radius: 2px; min-width: 4.4ch; text-align: center; text-shadow: 0 0 6px rgba(243,167,18,.55); font-variant-numeric: tabular-nums; }
+.fcu-knob { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #0c0c0c; background: radial-gradient(circle at 35% 30%, #6d737b, #25282c); color: #e5e5e5; font: 700 13px var(--font-ui); cursor: pointer; padding: 0; line-height: 1; }
+.fcu-knob:active { transform: scale(.94); }
+.fcu-btns { display: flex; gap: 5px; align-items: center; padding-left: 4px; }
+.fcu-btn { font: 700 11px var(--font-ui); letter-spacing: .08em; color: #d6dadf; background: linear-gradient(#4a5058, #30343a); border: 1px solid #0d0d0d; border-radius: 3px; padding: 14px 9px 6px; cursor: pointer; position: relative; }
+.fcu-btn::before { content: ""; position: absolute; left: 30%; right: 30%; top: 5px; height: 4px; border-radius: 2px; background: #1b1f1b; }
+.fcu-btn.on::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.fcu-btn:focus-visible, .fcu-knob:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+#info { position: fixed; left: 12px; top: 10px; z-index: 4; font-size: 12px; line-height: 1.45; color: var(--fg); text-shadow: 0 1px 3px #000; pointer-events: none; }
+#info b { font-weight: 700; letter-spacing: .04em; }
+#info span { color: #c6ced6; font-family: var(--font-num); font-size: 11px; }
+
+#toasts { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; width: min(560px, calc(100vw - 32px)); }
+.toast { font: 12px var(--font-num); letter-spacing: .03em; padding: 6px 12px; border-radius: 3px; background: rgba(8,10,13,.82); border-left: 3px solid var(--info); color: var(--fg); transition: opacity .45s, transform .45s; text-align: center; }
+.toast.warn { border-left-color: var(--warn); color: #ffd3cd; }
+.toast.good { border-left-color: var(--ok); }
+.toast.out { opacity: 0; transform: translateY(-6px); }
+
+#crash { position: fixed; inset: 0 0 var(--panel-h) 0; z-index: 7; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(40,0,0,.35), rgba(0,0,0,.55)); }
+.crash-box { text-align: center; padding: 22px 30px; background: rgba(10,10,12,.85); border: 1px solid #5a1a14; border-radius: 6px; max-width: min(520px, calc(100vw - 32px)); }
+.crash-box h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: .3em; color: var(--warn); }
+.crash-box p { margin: 0 0 16px; color: #f0d0cc; }
+
+#map { position: fixed; inset: 0 0 var(--panel-h) 0; z-index: 8; background: #0d1a22; }
+#mapcv { width: 100%; height: 100%; display: block; cursor: crosshair; }
+
+/* Menü */
+#menu { position: fixed; inset: 0; z-index: 10; overflow-y: auto; background: linear-gradient(100deg, rgba(8,11,15,.94) 0%, rgba(8,11,15,.84) 55%, rgba(8,11,15,.55) 100%); backdrop-filter: blur(2px); }
+.menu-wrap { max-width: 1220px; margin: 0 auto; padding-block: 28px 40px; padding-inline: 20px; display: grid; gap: 22px; }
+.menu-head { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.menu-head h1 { margin: 0; font-size: clamp(26px, 4vw, 40px); letter-spacing: .32em; font-weight: 700; text-wrap: balance; }
+.menu-head h1 em { font-style: normal; color: var(--accent); }
+.menu-head p { margin: 0; color: var(--muted); font-size: 13px; }
+.menu-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; }
+@media (max-width: 900px) { .menu-grid { grid-template-columns: minmax(0, 1fr); } }
+.sec-title { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+#ac-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 520px) { #ac-cards { grid-template-columns: minmax(0, 1fr); } }
+.ac-card { position: relative; display: grid; grid-template-columns: 72px minmax(0, 1fr); grid-template-rows: auto auto auto auto; column-gap: 14px; text-align: left; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; color: var(--fg); font-family: var(--font-ui); cursor: pointer; transition: border-color .15s, background .15s; }
+.ac-card:hover { background: var(--surface-2); }
+.ac-card.sel { border-color: var(--accent); background: linear-gradient(135deg, rgba(243,167,18,.10), transparent 60%), var(--surface); }
+.ac-card svg { grid-row: 1 / 5; width: 72px; height: 72px; fill: #c9d1da; }
+.ac-card.sel svg { fill: var(--accent); }
+.ac-card .key { position: absolute; top: 8px; right: 10px; font: 11px var(--font-num); color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
+.ac-name { font-size: 16px; font-weight: 700; letter-spacing: .03em; }
+.ac-model { font: 11px var(--font-num); color: var(--accent); }
+.ac-desc { font-size: 12px; color: #c3cad2; margin-top: 4px; }
+.ac-spec { font: 11px var(--font-num); color: var(--muted); margin-top: 4px; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px; display: grid; gap: 12px; }
+.row { display: grid; grid-template-columns: 130px minmax(0, 1fr) 70px; gap: 10px; align-items: center; }
+.row.two { grid-template-columns: 130px minmax(0, 1fr); }
+.row label { color: #c6ced6; font-size: 13px; }
+.row output { font: 12px var(--font-num); color: var(--accent); text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .row, .row.two { grid-template-columns: minmax(0, 1fr); } .row output { text-align: left; } }
+select, input[type=number], input[type=text] { width: 100%; box-sizing: border-box; background: #0d1116; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 7px 8px; font: 13px var(--font-ui); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.note { font-size: 12px; color: var(--muted); margin: 0; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn { font: 700 14px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; padding: 12px 22px; border-radius: 4px; border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); cursor: pointer; }
+.btn.primary { background: var(--accent); color: #1a1204; border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.small { padding: 7px 12px; font-size: 11px; }
+.seed-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+details.help { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+details.help summary { cursor: pointer; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 26px; margin-top: 12px; }
+.keys h4 { margin: 8px 0 2px; font-size: 12px; color: var(--accent); letter-spacing: .08em; grid-column: 1 / -1; }
+.k { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 10px; font-size: 12px; color: #c6ced6; }
+.k kbd { font: 11px var(--font-num); color: var(--fg); }
+
+/* Ladebildschirm */
+#loading { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--bg); transition: opacity .6s; }
+#loading.hidden { display: grid !important; opacity: 0; pointer-events: none; }
+.load-box { width: min(440px, calc(100vw - 32px)); display: grid; gap: 14px; }
+.load-box h1 { margin: 0; font-size: 30px; letter-spacing: .32em; }
+.load-box h1 em { font-style: normal; color: var(--accent); }
+.load-track { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+#load-bar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+#load-text { font: 12px var(--font-num); color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+<canvas id="panel"></canvas>
+<div id="mcp" class="hidden" aria-label="Autopilot-Bedienteil"></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="info" class="hidden"></div>
+
+<div id="crash" class="hidden" role="alertdialog" aria-labelledby="crash-title">
+  <div class="crash-box">
+    <h2 id="crash-title">ABSTURZ</h2>
+    <p id="crash-reason"></p>
+    <div class="actions" style="justify-content:center">
+      <button class="btn primary" id="crash-restart">Neustart (Enter)</button>
+      <button class="btn" id="crash-menu">Menü (Esc)</button>
+    </div>
+  </div>
+</div>
+
+<div id="map" class="hidden"><canvas id="mapcv"></canvas></div>
+
+<div id="menu" class="hidden">
+  <div class="menu-wrap">
+    <header class="menu-head">
+      <h1>SKY<em>FORGE</em></h1>
+      <p>Prozeduraler Flugsimulator · Insel mit Flughäfen, Städten, Dörfern und Straßenverkehr · Tastatur oder Gamepad</p>
+    </header>
+    <div class="menu-grid">
+      <section>
+        <h2 class="sec-title">Luftfahrzeug</h2>
+        <div id="ac-cards"></div>
+        <h2 class="sec-title" style="margin-top:20px">Startposition</h2>
+        <div class="box">
+          <div class="row two"><label for="airport">Flughafen</label><select id="airport"></select></div>
+          <div class="row two"><label for="spawn">Position</label>
+            <select id="spawn">
+              <option value="runway">Startbahn – Triebwerke laufen</option>
+              <option value="parking">Parkposition – Cold &amp; Dark</option>
+              <option value="approach">Endanflug – 10 NM auf dem ILS</option>
+              <option value="cruise">Reiseflug – Autopilot aktiv</option>
+            </select></div>
+          <p class="note" id="spawn-heli-note">Der Helikopter startet am Boden vom Hubschrauberlandeplatz (H) auf dem Vorfeld.</p>
+        </div>
+      </section>
+      <section>
+        <h2 class="sec-title">Wetter &amp; Zeit</h2>
+        <div class="box">
+          <div class="row"><label for="hours">Tageszeit</label><input type="range" id="hours" min="0" max="23.75" step="0.25"><output id="hours-v"></output></div>
+          <div class="row two"><label for="clouds">Bewölkung</label>
+            <select id="clouds"><option value="0">Wolkenlos</option><option value="1">Aufgelockert</option><option value="2">Bewölkt</option><option value="3">Stark bewölkt</option></select></div>
+          <div class="row"><label for="windDir">Wind aus</label><input type="range" id="windDir" min="0" max="355" step="5"><output id="windDir-v"></output></div>
+          <div class="row"><label for="windKts">Windstärke</label><input type="range" id="windKts" min="0" max="40" step="1"><output id="windKts-v"></output></div>
+          <div class="row"><label for="turb">Turbulenz</label><input type="range" id="turb" min="0" max="1" step="0.05"><output id="turb-v"></output></div>
+          <div class="row"><label for="vis">Sichtweite</label><input type="range" id="vis" min="3" max="60" step="1"><output id="vis-v"></output></div>
+        </div>
+        <h2 class="sec-title" style="margin-top:20px">Einstellungen</h2>
+        <div class="box">
+          <div class="row two"><label for="instr">Instrumente</label>
+            <select id="instr"><option value="auto">Automatisch je Muster</option><option value="analog">Analog (Six-Pack)</option><option value="glass">Glass-Cockpit (PFD/ND)</option></select></div>
+          <div class="row two"><label for="assist">Steuerhilfen</label><span><input type="checkbox" id="assist"> <span class="note">Fly-by-Wire / SAS aktiv</span></span></div>
+          <div class="row two"><label for="quality">Grafik</label>
+            <select id="quality"><option value="0">Niedrig (ohne Schatten)</option><option value="1">Mittel</option><option value="2">Hoch</option></select></div>
+          <div class="row two"><label for="trafficN">Straßenverkehr</label>
+            <select id="trafficN"><option value="250">Wenig</option><option value="700">Normal</option><option value="1400">Viel</option></select></div>
+          <div class="row"><label for="volume">Lautstärke</label><input type="range" id="volume" min="0" max="1" step="0.05"><output id="volume-v"></output></div>
+          <div class="row two"><label for="seed">Welt-Seed</label>
+            <div class="seed-row"><input type="number" id="seed"><button class="btn small" id="btn-random" type="button">Zufall</button><button class="btn small" id="btn-newworld" type="button">Neue Welt</button></div></div>
+          <p class="note">Verkehrsmenge und Seed wirken nach „Neue Welt“ (Seite lädt neu).</p>
+        </div>
+      </section>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="btn-fly" type="button">Starten</button>
+      <button class="btn hidden" id="btn-resume" type="button">Fortsetzen</button>
+    </div>
+    <details class="help" open>
+      <summary>Steuerung</summary>
+      <div class="keys">
+        <h4>Fliegen</h4>
+        <div class="k"><kbd>W / S · ↑ ↓</kbd><span>Höhenruder / zyklisch längs</span></div>
+        <div class="k"><kbd>A / D · ← →</kbd><span>Querruder / zyklisch quer</span></div>
+        <div class="k"><kbd>Q / E</kbd><span>Seitenruder, Bugrad, Heckrotor</span></div>
+        <div class="k"><kbd>R / F · Bild↑↓</kbd><span>Schub (Heli: Kollektiv), am Boden unter Leerlauf: Umkehrschub</span></div>
+        <div class="k"><kbd>Shift halten</kbd><span>feinfühlige Eingaben</span></div>
+        <div class="k"><kbd>T / Z · Pos1/Ende</kbd><span>Höhentrimmung (Nase runter / hoch)</span></div>
+        <div class="k"><kbd>V / C</kbd><span>Klappen eine Stufe aus / ein</span></div>
+        <div class="k"><kbd>G</kbd><span>Fahrwerk</span></div>
+        <div class="k"><kbd>X · Shift+X</kbd><span>Spoiler/Luftbremse · Bodenspoiler scharf</span></div>
+        <div class="k"><kbd>B / Leertaste</kbd><span>Radbremsen</span></div>
+        <div class="k"><kbd>P</kbd><span>Parkbremse</span></div>
+        <div class="k"><kbd>N</kbd><span>Nachbrenner freigeben (Kampfjet)</span></div>
+        <div class="k"><kbd>I</kbd><span>Triebwerke starten / abstellen</span></div>
+        <div class="k"><kbd>L</kbd><span>Landescheinwerfer</span></div>
+        <h4>Autopilot</h4>
+        <div class="k"><kbd>H · J</kbd><span>Autopilot · Autothrust</span></div>
+        <div class="k"><kbd>FCU oben</kbd><span>SPD, HDG, ALT, V/S per Klick oder Mausrad (Shift = große Schritte), APP = ILS-Anflug mit Autoland</span></div>
+        <h4>Ansicht</h4>
+        <div class="k"><kbd>K</kbd><span>Kamera: Cockpit, Verfolger, Außen, Tower</span></div>
+        <div class="k"><kbd>Maus ziehen · Rad</kbd><span>Umsehen · Zoom (Doppelklick setzt zurück)</span></div>
+        <div class="k"><kbd>U · O · Y</kbd><span>HUD · Analog/Glass · Instrumente ein/aus</span></div>
+        <div class="k"><kbd>M</kbd><span>Karte (Klick auf Flughafen = dort starten)</span></div>
+        <div class="k"><kbd>1 – 4</kbd><span>Heli, Passagierjet, Privatjet, Kampfjet</span></div>
+        <div class="k"><kbd>0 · Enter · Esc</kbd><span>Ton · Neustart · Menü</span></div>
+        <h4>Gamepad</h4>
+        <div class="k"><kbd>Sticks · RT/LT</kbd><span>Nicken/Rollen, Gieren · Schub</span></div>
+        <div class="k"><kbd>A · B · X/Y · LB · RB</kbd><span>Bremse · Fahrwerk · Klappen · Spoiler · Nachbrenner</span></div>
+      </div>
+    </details>
+  </div>
+</div>
+
+<div id="loading">
+  <div class="load-box">
+    <h1>SKY<em>FORGE</em></h1>
+    <div class="load-track"><div id="load-bar"></div></div>
+    <div id="load-text">Starte …</div>
+  </div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
